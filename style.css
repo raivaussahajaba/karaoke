@@ -81,6 +81,7 @@ body:not([data-tab=stage]) .stage, body:not([data-tab=songs]) .songs, body:not([
 .track { position: absolute; top: 0; left: 0; right: 0; padding: 0 var(--right) 0 var(--left); will-change: transform; }
 .line { position: relative; font: 800 clamp(24px, 7.7vw, 46px)/1.16 Lava, 'Trebuchet MS', sans-serif; padding: .19em 0; text-wrap: balance; text-shadow: 0 0 .5em rgba(13, 38, 47, .9), 0 .04em .12em rgba(13, 38, 47, .8); color: var(--mist); transition: color .25s, opacity .4s; }
 .line.gap { height: .7em; padding: 0; }
+.credit { padding: 26px 0 10px; color: var(--mist); font-size: 16px; }
 .line[data-at=past] { color: var(--dusk); opacity: .7; }
 .line[data-at=now] { color: var(--singer); }
 .line[data-at=next], .line[data-at=near] { color: var(--moon); }
@@ -147,7 +148,11 @@ input.singer:focus { background: var(--night); border-color: var(--rim); }
 .sheet .choice { display: flex; gap: 8px; margin: 10px 0 4px; }
 .sheet .choice .on { background: var(--moon); border-color: var(--moon); color: var(--night); }
 .sheet form, .sheet .stack { display: grid; gap: 8px; }
-.sheet .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sheet .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.sheet .actions + textarea, .sheet .stack { margin-top: 10px; }
+.sheet .stack .actions { margin: 0; }
+.sheet .on { color: #93dd8c; font-weight: 700; }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; }
 .sheet textarea { width: 100%; min-height: 130px; padding: 12px 14px; line-height: 1.4; }
 .sheet p + p { margin-top: 8px; }
 .result { display: block; width: 100%; padding: 10px 0; border: 0; border-bottom: 1px solid rgba(53, 100, 111, .5); background: none; text-align: left; cursor: pointer; }

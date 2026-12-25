@@ -117,6 +117,12 @@ class Festoon {
 
 /* ------------------------------------------------------------ sanat */
 
+/** Lähteen ehtojen mukainen maininta: palvelu ja se, joka sanat on sinne tehnyt. */
+function creditOf(credit) {
+  const link = (url, text) => el('a', { href: url, target: '_blank', rel: 'noopener' }, text);
+  return [link(credit.url, credit.text), ...(credit.by ? [', lähettänyt ', link(credit.byUrl, credit.by)] : [])];
+}
+
 /** Rullaavat sanat. mode: synced = rivit ajastettu, rolling = tasainen vauhti. */
 class Words {
   constructor(root, onPick) {
@@ -133,17 +139,20 @@ class Words {
     document.fonts.ready.then(() => this.measure());
   }
 
-  set(lines, mode) {
-    const same = mode === this.mode && lines.length === this.lines.length && lines.every((l, i) => l[1] === this.lines[i][1]);
+  /** credit: maininta lähteestä viimeisen rivin alle. */
+  set(lines, mode, credit = null) {
+    const from = credit ? credit.url : '';
+    const same = mode === this.mode && from === this.from && lines.length === this.lines.length && lines.every((l, i) => l[1] === this.lines[i][1]);
     this.lines = lines;
     this.mode = mode;
+    this.from = from;
     this.key = null;
     if (same) return;
     this.root.dataset.mode = mode;
     this.nodes = lines.map(([, text], i) => el('p', {
       class: text ? 'line' : 'line gap', onclick: this.onPick && text ? () => this.onPick(i) : null,
     }, text));
-    this.track.replaceChildren(...this.nodes);
+    this.track.replaceChildren(...this.nodes, ...(credit && lines.length ? [el('p', { class: 'credit' }, creditOf(credit))] : []));
     this.y = null;
     this.measure();
   }

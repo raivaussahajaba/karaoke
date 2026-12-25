@@ -2,7 +2,7 @@
 /* Puhelimen karaoke. Kappaleet soivat YouTuben omassa soittimessa, sanat haetaan avoimista lähteistä ja kaikki tallentuu
    puhelimeen. Kuva menee televisioon puhelimen omalla näytönjaolla, ja vaakanäkymä on tehty sitä varten. */
 
-const VERSION = '1.0';
+const VERSION = '1.1';
 const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -11,8 +11,10 @@ const S = {
   time: 0, playing: false, rest: null, auto: false, trouble: '', openRow: null, looking: '', noCaptions: '',
   hunting: '', // mitä käyttäjä lähti etsimään YouTubesta
   hits: null, // sovelluksen oman haun tulokset
+  writing: new Set(), // kappaleet, joiden sanoja Gemini kirjoittaa juuri nyt
+  refused: new Map(), // kappaleet, joihin Gemini ei antanut sanoja, ja syy
 };
-const looked = new Map(); // mistä kappaleista sanoja on jo haettu tällä kerralla, ja mitkä lähteet eivät vastanneet
+const looked = new Map(); // kappaleet, joiden sanoja on jo haettu tällä kerralla: mistä haettiin ja mitkä lähteet eivät vastanneet
 let turn = 0;
 
 /* ------------------------------------------------------------ apuvälineet */
@@ -118,7 +120,7 @@ function drawLibrary() {
       el('div', { class: 'row' },
         el('button', { class: 'pick', 'aria-expanded': String(open), onclick: () => { S.openRow = open ? null : song.id; drawLibrary(); } },
           el('span', { class: 'title' }, song.title), el('span', { class: 'by' }, song.artist || 'Artisti puuttuu')),
-        live ? el('span', { class: 'state live' }, 'Lavalla') : song.lyrics.origin === 'none' ? el('span', { class: 'state' }, 'Ei sanoja') : null,
+        live ? el('span', { class: 'state live' }, 'Lavalla') : song.lyrics.origin === 'none' ? el('span', { class: 'state' }, S.writing.has(song.id) ? 'Sanat tulossa' : 'Ei sanoja') : null,
         el('button', { class: 'mini', 'aria-label': `Lisää ${song.title} jonoon`, onclick: () => place(song) }, icon('plus'))),
       open ? el('div', { class: 'more' },
         el('button', { class: 'btn small lamp', onclick: () => { goOnStage({ id: freshId(), song: song.id, singer: '' }); go('stage'); } }, 'Laula nyt'),
@@ -361,7 +363,7 @@ function layWords() {
   else if (lyrics.synced) { S.mode = 'synced'; S.lines = Timing.shift(lyrics.synced.map(([time, text]) => [time + (song.offset || 0), text]), marks); }
   else if (lyrics.plain && lyrics.plain.length) { S.mode = Timing.exact(lyrics.plain, marks) ? 'synced' : 'rolling'; S.lines = Timing.spread(lyrics.plain, ...rollRange(), songLength(), marks); }
   else { S.mode = S.looking !== song.id && looked.has(song.id) && S.noCaptions !== song.id ? 'video' : 'none'; S.lines = []; } // YouTuben oma tekstitys, jos videossa on sellainen
-  words.set(S.lines, S.mode);
+  words.set(S.lines, S.mode, lyrics.credit);
   words.render(S.time, 0);
 }
 
@@ -390,18 +392,55 @@ async function findWords(id, duration = 0) {
   const song = Library.get(id);
   if (!song || S.looking === id || !(song.lyrics.origin === 'none' || (duration && song.lyrics.auto && !song.lyrics.checked))) return;
   if (song.lyrics.origin === 'none') { S.looking = id; if (S.song === song) refresh(); }
-  const { found, down } = await searchLyrics(song.title, song.artist, duration);
-  looked.set(id, down);
+  const { found, down, asked } = await searchLyrics(song.title, song.artist, duration, false, song.videoId, remember.get('key', ''));
+  looked.set(id, { down, asked });
   if (S.looking === id) S.looking = '';
   const { lyrics } = song, first = lyrics.origin === 'none', best = found.find((item) => item.sure);
   if (first || (lyrics.auto && !song.marks.length)) { // käyttäjä ei ole ehtinyt valita tai kohdistaa sanoja itse
     if (best) {
       song.lyrics = lyricsFrom(best, true, Boolean(duration));
+      if (song.had && song.had !== song.lyrics.plain.join('\n').length) Object.assign(song, { marks: [], offset: 0, from: null, to: null }); // teksti muuttui, joten vanhat kohdistukset eivät päde
+      delete song.had;
       if (first && best.title && best.artist) Object.assign(song, { title: best.title.slice(0, 200), artist: best.artist.slice(0, 200) });
     } else if (duration && !first) lyrics.checked = true;
     if (Library.get(id)) await Library.save(song).catch(() => {});
   }
-  if (S.song === song) { refresh(); player.setCaptions(S.mode === 'video' && song.lyrics.origin !== 'video'); } else drawLists();
+  showWords(song);
+  if (song.lyrics.origin === 'none') writeWords(id);
+}
+
+/** Sanat vaihtuivat: ne näkyviin lavalle, jos kappale on siellä, ja aina kirjastoon. */
+function showWords(song) {
+  if (S.song !== song) { drawLists(); return; }
+  refresh();
+  player.setCaptions(S.mode === 'video' && song.lyrics.origin !== 'video');
+}
+
+/** Kun sanoja ei löydy mistään, Gemini kuuntelee videon ja kirjoittaa ne. Kaksi kappaletta kerrallaan. again: käyttäjä pyysi itse. */
+const waiting = [];
+async function writeWords(id, again = false) {
+  const song = Library.get(id), key = remember.get('gemini', '');
+  if (!key || !song || S.writing.has(id) || (!again && (song.lyrics.origin !== 'none' || song.refused === song.videoId))) return;
+  S.writing.add(id);
+  S.refused.delete(id);
+  showWords(song);
+  while (S.writing.size - waiting.length > 2) await new Promise((go) => { waiting.push(go); });
+  const before = song.lyrics;
+  try {
+    const lyrics = await writeLyrics(key, song.videoId, song.title, song.artist, song.duration);
+    if (Library.get(id) && (again ? song.lyrics === before : song.lyrics.origin === 'none')) { // käyttäjä ei ole ehtinyt valita muita sanoja
+      Object.assign(song, { lyrics, marks: [], offset: 0, from: null, to: null, refused: '' });
+      await Library.save(song).catch(() => {});
+      if (S.song === song) toast('Gemini kirjoitti sanat. Niissä voi olla virheitä.', 7);
+    }
+  } catch (error) {
+    S.refused.set(id, error.message);
+    if (error.lasting && Library.get(id)) { song.refused = song.videoId; saveSong(song); }
+    if (again) toast(error.message, 9);
+  }
+  S.writing.delete(id);
+  if (waiting.length) waiting.shift()();
+  showWords(song);
 }
 
 /** Kun videon oikea pituus selviää, se tallennetaan ja sanoille haetaan kerran osuvampi versio. */
@@ -424,6 +463,9 @@ function saveWords(song, lyrics) {
 
 /* ------------------------------------------------------------ kappaleen sanat ja tiedot */
 
+/** Kertoo, mistä sanoja haettiin turhaan ja mikä lähde ei vastannut. */
+const noWords = ({ asked = [], down = [] } = {}) => ['Sanoja ei löytynyt.', asked.length ? `Haettu: ${asked.join(', ')}.` : '', down.length ? `Ei vastannut: ${down.join(', ')}. Yritä hetken päästä uudelleen.` : ''].filter(Boolean).join(' ');
+
 function openSong(song) {
   const title = el('input', { value: song.title, placeholder: 'Kappaleen nimi', 'aria-label': 'Kappaleen nimi', spellcheck: 'false', autocomplete: 'off' });
   const artist = el('input', { value: song.artist, placeholder: 'Artisti', 'aria-label': 'Artisti', spellcheck: 'false', autocomplete: 'off' });
@@ -436,24 +478,49 @@ function openSong(song) {
   const look = guard(async (event) => {
     if (event) event.preventDefault();
     rename();
+    drawPages();
     results.replaceChildren(el('p', { class: 'hint' }, 'Etsitään sanoja…'));
-    const { found, down } = await searchLyrics(song.title, song.artist, song.duration, true);
+    const { found, down, asked } = await searchLyrics(song.title, song.artist, song.duration, true, song.videoId, remember.get('key', ''));
     results.replaceChildren(
       ...(found.length ? found.slice(0, 12).map((item) => el('button', { class: 'result', type: 'button', onclick: () => saveWords(song, lyricsFrom(item, false, true)) },
         el('span', { class: 'title' }, item.title), item.artist ? `, ${item.artist}` : '', el('span', { class: 'by', style: { display: 'block' } },
           item.synced ? el('span', { class: 'timed' }, 'Ajastettu') : 'Ei ajastusta', `, ${item.source}${item.duration ? `, ${clock(item.duration)}` : ''}`)))
-        : [el('p', { class: 'hint' }, 'Sanoja ei löytynyt. Tarkista kappaleen nimi ja artisti.')]),
-      down.length ? el('p', { class: 'hint' }, `Ei vastannut: ${down.join(', ')}. Yritä hetken päästä uudelleen.`) : '');
+        : [el('p', { class: 'hint' }, `${noWords({ asked, down })} Tarkista kappaleen nimi ja artisti.`)]),
+      found.length && down.length ? el('p', { class: 'hint' }, `Ei vastannut: ${down.join(', ')}.`) : '');
   });
+  // Muilta sivuilta sanat tuodaan kopioimalla. Leikepöytää luetaan vain painikkeesta.
+  const pages = el('div', { class: 'actions' }), drawPages = () => {
+    const text = encodeURIComponent(`${artist.value} ${title.value}`.trim()), page = (href, name) => el('a', { class: 'btn', href, target: '_blank', rel: 'noopener' }, name);
+    pages.replaceChildren(page(`https://genius.com/search?q=${text}`, 'Genius'), page(`https://www.google.com/search?q=${text}%20sanat%20lyrics`, 'Google'));
+  };
+  const keep = (text) => { rename(); const lyrics = lyricsFromText(text); if (!lyrics || lyrics.plain.filter(Boolean).length < 4) return false; saveWords(song, lyrics); return true; };
+  const pasteWords = guard(async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { area.focus(); throw new Error('Selain ei antanut lukea leikepöytää. Paina kenttää pitkään ja valitse Liitä.'); }
+    if (!keep(text)) throw new Error('Leikepöydällä ei ole sanoja. Kopioi ne ensin sivulta.');
+  });
+  area.addEventListener('paste', () => { if (!area.value.trim()) setTimeout(() => keep(area.value), 0); });
+  title.addEventListener('input', drawPages);
+  artist.addEventListener('input', drawPages);
+  drawPages();
+  const gemini = Boolean(remember.get('gemini', ''));
   openSheet('Sanat ja tiedot',
     el('form', { onsubmit: look }, title, artist, el('button', { class: 'btn lamp' }, 'Hae sanat')), results,
-    el('h3', {}, 'Omat sanat'),
+    el('h3', {}, 'Sanat muualta'),
+    el('p', { class: 'hint' }, 'Avaa sivu, kopioi sanat ja palaa tänne.'),
+    pages,
+    el('div', { class: 'actions' }, el('button', { class: 'btn lamp', onclick: pasteWords }, 'Liitä kopioidut sanat')),
     area,
     el('div', { class: 'actions' },
-      el('button', { class: 'btn', onclick: guard(async () => { rename(); const lyrics = lyricsFromText(area.value); if (!lyrics) throw new Error('Liitä sanat ensin kenttään.'); saveWords(song, lyrics); }) }, 'Tallenna sanat'),
+      el('button', { class: 'btn', onclick: guard(async () => { rename(); const lyrics = lyricsFromText(area.value); if (!lyrics) throw new Error('Kirjoita tai liitä sanat ensin kenttään.'); saveWords(song, lyrics); }) }, 'Tallenna sanat'),
       el('button', { class: 'btn', onclick: () => { rename(); saveWords(song, { origin: 'video', synced: null, plain: [] }); } }, 'Sanat näkyvät videossa')),
+    el('h3', {}, 'Gemini kirjoittaa sanat'),
+    el('p', { class: 'hint' }, gemini ? 'Gemini kuuntelee videon ja kirjoittaa sanat. Niissä voi olla virheitä.' : 'Gemini voi kuunnella videon ja kirjoittaa sanat. Se tarvitsee oman avaimen, jonka saa ilmaiseksi Googlelta.'),
+    el('div', { class: 'actions' }, gemini
+      ? el('button', { class: 'btn', onclick: () => { rename(); closeSheet(); writeWords(song.id, true); if (S.song !== song) toast('Gemini kirjoittaa sanat. Tämä kestää hetken.'); } }, 'Pyydä Geminiltä')
+      : el('button', { class: 'btn', onclick: () => openSettings('gemini') }, 'Ota Gemini käyttöön')),
     el('h3', {}, 'Kappale'),
-    el('div', { class: 'actions' }, el('a', { class: 'btn', style: { display: 'inline-grid', 'place-items': 'center', 'text-decoration': 'none' }, href: `https://www.youtube.com/watch?v=${song.videoId}`, target: '_blank', rel: 'noopener' }, 'Avaa YouTubessa'), removeButton(song)));
+    el('div', { class: 'actions' }, el('a', { class: 'btn', href: `https://www.youtube.com/watch?v=${song.videoId}`, target: '_blank', rel: 'noopener' }, 'Avaa YouTubessa'), removeButton(song)));
   if (song.lyrics.origin === 'none') look();
 }
 
@@ -474,23 +541,55 @@ function openTv(phone = iPhone ? 'iphone' : 'android') {
 
 const goFull = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => toast('Koko ruutu ei onnistunut.')); };
 
-function openSettings() {
+/** Googlen avain, joka kokeillaan ennen tallennusta. Se on vain tässä puhelimessa ja lähetetään vain Googlelle. */
+function keyField(kind, name, saved, done) {
+  const field = el('input', { type: 'password', placeholder: name, 'aria-label': name, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }), box = el('div', { class: 'stack', 'data-place': kind });
+  const draw = () => {
+    if (remember.get(saved, '')) { box.replaceChildren(el('div', { class: 'actions' }, el('span', { class: 'on' }, 'Käytössä'), el('button', { class: 'btn small quiet', type: 'button', onclick: () => { remember.set(saved, ''); field.value = ''; draw(); toast('Avain poistettiin.'); } }, 'Poista avain'))); return; }
+    const button = el('button', { class: 'btn' }, 'Ota käyttöön');
+    box.replaceChildren(el('form', { onsubmit: guard(async (event) => {
+      event.preventDefault();
+      const key = field.value.trim();
+      if (!key) { field.focus(); return; }
+      button.disabled = true;
+      button.textContent = 'Kokeillaan…';
+      try { await checkKey(kind, key); } catch (error) { button.disabled = false; button.textContent = 'Ota käyttöön'; throw error; }
+      remember.set(saved, key);
+      field.value = '';
+      draw();
+      toast(done);
+      if (S.song && S.song.lyrics.origin === 'none') { looked.delete(S.song.id); findWords(S.song.id); }
+    }) }, field, button));
+  };
+  draw();
+  return box;
+}
+
+/** place: kohta, johon mennään suoraan. */
+function openSettings(place = '') {
   const gap = el('select', { 'aria-label': 'Väliaika', onchange: (event) => remember.set('gap', Number(event.target.value)) }, [[0, 'Ei väliaikaa'], [5, '5 sekuntia'], [10, '10 sekuntia'], [20, '20 sekuntia'], [30, '30 sekuntia'], [-1, 'Odota painiketta']].map(([value, name]) => el('option', { value }, name)));
   gap.value = String(remember.get('gap', 10));
-  const key = el('input', { value: remember.get('key', ''), placeholder: 'YouTube-avain', 'aria-label': 'YouTube-avain', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: guard(async () => { const [chosen] = file.files; file.value = ''; if (!chosen) return; const added = await Library.unpack(await chosen.text()); drawLists(); toast(`Kirjastoon lisättiin ${added} ${added === 1 ? 'kappale' : 'kappaletta'}.`); }) });
   openSheet('Asetukset',
     el('h3', {}, 'Väliaika kappaleiden välissä'), gap,
     el('h3', {}, 'Haku'),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: remember.get('karaokeOnly', false), onchange: (event) => remember.set('karaokeOnly', event.target.checked) }), 'Etsi ensisijaisesti karaokeversioita'),
-    el('p', { class: 'hint' }, 'Hakutulokset näkyvät suoraan sovelluksessa, jos liität tähän Googlen ilmaisen YouTube-avaimen. Ilman avainta haku avaa YouTuben. Avain tallentuu vain tähän puhelimeen.'),
-    el('div', { class: 'stack', style: { 'margin-top': '8px' } }, key, el('button', { class: 'btn', onclick: () => { remember.set('key', key.value.trim()); toast(key.value.trim() ? 'Avain tallentui. Kokeile hakua.' : 'Avain poistettiin.'); } }, 'Tallenna avain')),
+    el('h3', {}, 'YouTube-avain'),
+    el('p', { class: 'hint' }, 'Avaimen kanssa hakutulokset näkyvät suoraan sovelluksessa, ja sanoja etsitään myös videon kuvauksesta. Avain on ilmainen: ', link('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'ota YouTube Data API käyttöön'), ' ja ', link('https://console.cloud.google.com/apis/credentials', 'luo avain'), '.'),
+    keyField('youtube', 'YouTube-avain', 'key', 'Avain toimii. Kokeile hakua.'),
+    el('h3', {}, 'Gemini-avain'),
+    el('p', { class: 'hint' }, 'Kun sanoja ei löydy mistään, Gemini kuuntelee videon ja kirjoittaa ne. Niissä voi olla virheitä. ', link('https://aistudio.google.com/apikey', 'Hae ilmainen avain Google AI Studiosta'), '.'),
+    keyField('gemini', 'Gemini-avain', 'gemini', 'Avain toimii. Gemini kirjoittaa nyt puuttuvat sanat.'),
+    el('p', { class: 'hint' }, 'Avaimet ovat henkilökohtaisia. Ne tallentuvat vain tähän puhelimeen.'),
     el('h3', {}, 'Kirjasto'),
     el('p', { class: 'hint' }, 'Kappaleet ja sanat ovat vain tässä puhelimessa. Voit viedä ne tiedostona toiseen.'),
     el('div', { class: 'actions' }, el('button', { class: 'btn', onclick: guard(giveLibrary) }, 'Vie kirjasto'), el('button', { class: 'btn', onclick: () => file.click() }, 'Tuo kirjasto'), file),
     el('h3', {}, 'Tietoja'),
-    el('p', { class: 'hint' }, `Juhon karaoke ${VERSION}. Videot näyttää YouTuben oma soitin, ja siihen pätevät `, el('a', { href: 'https://www.youtube.com/t/terms', target: '_blank', rel: 'noopener' }, 'YouTuben käyttöehdot'), ' ja ', el('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Googlen tietosuojakäytäntö'), '. Sanat tulevat LRCLIBistä ja Wikiaineistosta.'),
+    el('p', { class: 'hint' }, `Juhon karaoke ${VERSION}. Videot näyttää YouTuben oma soitin, ja siihen pätevät `, link('https://www.youtube.com/t/terms', 'YouTuben käyttöehdot'), ' ja ', link('https://policies.google.com/privacy', 'Googlen tietosuojakäytäntö'), '. Sanat tulevat LRCLIBistä, Unisonista ja Wikiaineistosta.'),
     el('div', { class: 'actions' }, el('button', { class: 'btn quiet', onclick: guard(copyReport) }, 'Kopioi vikatiedot')));
+  const spot = place && $(`#sheet [data-place=${place}]`);
+  if (spot) spot.scrollIntoView({ block: 'center' });
 }
 
 async function giveLibrary() {
@@ -513,18 +612,23 @@ async function copyReport() {
 
 /* ------------------------------------------------------------ piirtäminen */
 
-const NOTES = {
-  synced: (lyrics) => `Sanat on ajastettu valmiiksi. Lähde: ${lyrics.source || 'itse liitetty'}.`,
-  rolling: (lyrics) => `Sanoja ei ole ajastettu, joten ne kulkevat arvion mukaan. Lähde: ${lyrics.source || 'itse liitetty'}.`,
-  video: (lyrics) => (lyrics.origin === 'video' ? 'Sanat näkyvät videossa. Käännä puhelin vaakaan, niin video täyttää ruudun.' : 'Sanoja ei löytynyt, joten sanoina näkyy YouTuben tekstitys, jos videossa on sellainen.'),
-  none: () => 'Sanoja ei löytynyt mistään lähteestä.',
-};
+const NOTES = { synced: 'Sanat on ajastettu valmiiksi.', rolling: 'Sanoja ei ole ajastettu, joten ne kulkevat arvion mukaan.' };
+
+/** Mitä sanoista kerrotaan kortissa. Palauttaa tekstin ja linkkien osat. */
+function wordsNote() {
+  const { song, mode } = S, { lyrics } = song;
+  if (S.looking === song.id) return ['Etsitään sanoja…'];
+  if (S.writing.has(song.id)) return ['Gemini kuuntelee kappaletta ja kirjoittaa sanat. Tämä kestää hetken.'];
+  if (lyrics.origin === 'video') return ['Sanat näkyvät videossa. Käännä puhelin vaakaan, niin video täyttää ruudun.'];
+  if (lyrics.origin === 'gemini') return ['Sanat kirjoitti Gemini kuulemansa perusteella, joten niissä voi olla virheitä.', mode === 'rolling' ? ' Ne kulkevat arvion mukaan.' : ''];
+  if (lyrics.origin === 'none') return [noWords(looked.get(song.id)), S.refused.has(song.id) ? ` ${S.refused.get(song.id)}` : '', mode === 'video' ? ' Tilalla näkyy YouTuben tekstitys, jos videossa on sellainen.' : ''];
+  return [NOTES[mode] || '', ...(lyrics.credit ? [' ', ...creditOf(lyrics.credit), '.'] : [` Lähde: ${lyrics.source || 'itse liitetty'}.`])];
+}
 
 function drawCard() {
   const box = $('#card'), { song, view } = S;
   if (!song) { box.replaceChildren(); return; }
-  const { singer } = S.party.current || {}, down = looked.get(song.id) || [], missing = song.lyrics.origin === 'none';
-  const note = S.looking === song.id ? 'Etsitään sanoja…' : missing && down.length ? `${down.join(' ja ')} ei vastannut, joten sanoja ei löytynyt. Yritä hetken päästä uudelleen.` : NOTES[S.mode](song.lyrics);
+  const { singer } = S.party.current || {}, missing = song.lyrics.origin === 'none', note = wordsNote();
   const trouble = S.trouble ? el('div', { class: 'trouble' }, el('p', {}, S.trouble), el('div', { class: 'actions' }, el('button', { class: 'btn small', onclick: () => { $('#wish').value = `${song.artist} ${song.title}`.trim(); tuneAdder(); go('songs'); } }, 'Etsi toinen video'))) : null;
   const wordsButton = el('button', { class: 'btn', onclick: () => openSong(song) }, missing ? 'Lisää sanat' : 'Vaihda sanat');
   const name = singer && view !== 'done' ? [el('p', { class: 'big singerName' }, singer), el('p', { class: 'songName' }, song.title)] : [el('p', { class: 'big' }, song.title)];
@@ -658,7 +762,7 @@ $('#goSongs').addEventListener('click', () => go('songs'));
 $('#earlier').addEventListener('click', () => shiftWords(-0.5));
 $('#later').addEventListener('click', () => shiftWords(0.5));
 $('#tvButton').addEventListener('click', () => openTv());
-$('#moreButton').addEventListener('click', openSettings);
+$('#moreButton').addEventListener('click', () => openSettings());
 $('#seek').addEventListener('input', (event) => { seeking = true; paintSeek(event.target.value); $('#now').textContent = clock((event.target.value / 1000) * songLength()); });
 $('#seek').addEventListener('change', (event) => { seeking = false; const at = (event.target.value / 1000) * songLength(); player.seek(at); ticker.reset(at); });
 document.addEventListener('pointerdown', wakeHands, { passive: true });
@@ -696,6 +800,7 @@ addEventListener('beforeinstallprompt', (event) => {
 (async () => {
   Object.assign(S.party, remember.get('party', {}));
   const safe = await Library.open();
+  Library.forgetOld().catch(() => {});
   if (!safe) toast('Selain ei anna tallentaa kappaleita. Sulje yksityinen selaus, niin kirjasto säilyy.', 10);
   if (iPhone && !installed) $('#install').replaceChildren(el('div', { class: 'ask' }, el('p', {}, 'Lisää sovellus Koti-valikkoon: paina Safarissa Jaa ja valitse Lisää Koti-valikkoon. Silloin kirjasto pysyy tallessa, eivätkä selaimen palkit näy televisiossa.')));
   const { current } = S.party, given = new URLSearchParams(location.search), link = [given.get('jaettu'), given.get('linkki')].filter(Boolean).join(' ');

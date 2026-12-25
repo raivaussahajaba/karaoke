@@ -35,6 +35,7 @@ window.YT = { Player: class {
 VIDEOS = {
     'AAAAAAAAAA1': ('Koe-Eero - Laiturivalssi (Official Video)', 'Koe-Eero'), 'AAAAAAAAAA2': ('Mallimuusikko – Hiljainen testi [HD]', 'Mallimuusikko'), 'AAAAAAAAAA3': ('Koe-Eero - Laiturivalssi (Karaoke Version)', 'Karaoke Koe'),
     'AAAAAAAAAA4': ('Tuntematon - Sanaton kappale', 'Tuntematon'), 'AAAAAAAAAA5': ('Kansanlaulu koetta varten', 'Kuorokoe'),
+    'AAAAAAAAAA7': ('Koekuoro - Yhteisön laulu', 'Koekuoro'), 'AAAAAAAAAA8': ('Pihabändi - Kuvauksen laulu', 'Pihabändi'), 'AAAAAAAAAA9': ('Pihabändi - Kellarin kaiku', 'Pihabändi'),
 }
 LINES = ['Testi alkaa laiturilta', 'Lamput syttyy yksitellen', 'Mikki odottaa jo vuoroaan', 'Kaiku vastaa rannalta', '', 'Rivi viisi tulee ajallaan', 'Kuudes seuraa perässä', 'Seitsemäs on vähän pidempi kuin kaikki muut rivit täällä', 'Kahdeksas on lyhyt', 'Yhdeksäs kysyy kuuluuko', 'Kymmenes vastaa että kyllä', 'Yksitoista kääntyy kotiin', 'Kahdestoista sammuttaa valot']
 timed = lambda shift=0: '\n'.join('[%02d:%05.2f]%s' % ((3 + 4 * i + shift) // 60, (3 + 4 * i + shift) % 60, t) for i, t in enumerate(LINES))
@@ -43,6 +44,12 @@ SONGS = [
     {'id': 2, 'trackName': 'Laiturivalssi (Live)', 'artistName': 'Koe-Eero', 'albumName': 'Live', 'duration': 95, 'syncedLyrics': timed(8), 'plainLyrics': '\n'.join(LINES)},
     {'id': 3, 'trackName': 'Hiljainen testi', 'artistName': 'Mallimuusikko', 'albumName': 'Testit', 'duration': 58, 'syncedLyrics': None, 'plainLyrics': '\n'.join('Hiljainen rivi %d kulkee ohi' % i for i in range(1, 13))},
 ]
+# Unison: sanat tavuina, taustalaulu, käännös ja ääntämisohje samassa rivissä
+TTML = ('<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body dur="1:00.0"><div begin="4.2" end="40.0"><p begin="4.2" end="7.9"><span begin="4.2" end="4.6">Yh</span><span begin="4.6" end="5.0">dessä</span> <span begin="5.1" end="5.9">testataan</span> '
+        '<span ttm:role="x-bg"><span begin="6.0" end="6.4">(testataan)</span></span><span ttm:role="x-translation" xml:lang="en">Together we test</span></p><p begin="0:08.5" end="0:11.0">Lyhtyjä &amp; laitureita</p><p begin="0:00:19.25" end="22s">Kolmas rivi<span ttm:role="x-roman">kolmas</span></p><p begin="23" end="26">Viimeinen rivi</p></div></body></tt>')
+SHARED = {'id': 71, 'videoId': 'AAAAAAAAAA7', 'song': 'Yhteisön laulu', 'artist': 'Koekuoro', 'lyrics': TTML, 'format': 'ttml', 'submitter': {'keyId': 'abc123', 'displayName': 'Lähettäjä & Co'}}
+ABOUT = 'Virallinen video.\nKuuntele: https://koe.example/x\n\nSanat:\n[Säkeistö 1]\n%s\n\nOhjaus: Eero Koe\n#koe' % '\n'.join(LINES)
+MODE = {'gemini': 'ok'} # mitä jäljitelty Gemini vastaa
 WIKI = '<poem>\nVapaa rivi yksi\nVapaa rivi kaksi\nVapaa rivi kolme\nVapaa rivi neljä\n</poem>'
 calls = []
 def words(route):
@@ -51,6 +58,26 @@ def words(route):
 def wiki(route):
     url = urllib.parse.urlsplit(route.request.url); q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}; calls.append(('wiki', url.hostname, q)); hit = url.hostname == 'fi.wikisource.org' and 'kansanlaulu koetta varten' in q.get('srsearch', '').lower()
     route.fulfill(json={'parse': {'wikitext': WIKI}} if q.get('action') == 'parse' else {'query': {'search': [{'title': 'Kansanlaulu koetta varten'}] if hit else []}}, headers={'Access-Control-Allow-Origin': '*'})
+CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*'}
+def unison(route):
+    url = urllib.parse.urlsplit(route.request.url); q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}; calls.append(('unison', url.path, q)); hit = q.get('v') == SHARED['videoId'] or q.get('song') == SHARED['song']
+    if url.path == '/lyrics': route.fulfill(status=200 if hit else 404, json={'success': hit, 'data': SHARED if hit else None}, headers=CORS)
+    else: route.fulfill(json={'success': True, 'data': [SHARED] if hit else []}, headers=CORS)
+def google(route):
+    """Googlen rajapinnat: videon kuvaus, haku ja Gemini. Avain tulee aina otsakkeessa tai haussa key-tietona."""
+    r = route.request
+    if r.method == 'OPTIONS': return route.fulfill(status=204, headers=CORS)
+    url = urllib.parse.urlsplit(r.url); q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}; key = r.headers.get('x-goog-api-key') or q.get('key', ''); calls.append(('google', url.path, key, r.post_data or '')); error = lambda code, text: route.fulfill(status=code, json={'error': {'code': code, 'message': text}}, headers=CORS)
+    if key.startswith('vaara'): return error(400, 'API key not valid. Please pass a valid API key.')
+    if url.path.endswith('/videos'): return error(403, 'YouTube Data API v3 has not been used in project 1 before or it is disabled.') if key.startswith('pois') else route.fulfill(json={'items': [{'id': q['id'], 'snippet': {'description': ABOUT if q['id'] == 'AAAAAAAAAA8' else 'Kuuntele: https://koe.example/y'}}]}, headers=CORS)
+    if url.path.endswith('/models'): return route.fulfill(json={'models': []}, headers=CORS)
+    if ':generateContent' in url.path:
+        mode = MODE['gemini']
+        if mode == 'maara': return error(429, 'You exceeded your current quota')
+        if mode == 'suoja': return route.fulfill(json={'candidates': [{'finishReason': 'RECITATION'}]}, headers=CORS)
+        rows = [{'time': '0:%02d' % (6 + 3 * i), 'text': t} for i, t in enumerate(t for t in LINES if t)]
+        return route.fulfill(json={'candidates': [{'content': {'parts': [{'text': json.dumps({'lines': rows})}]}, 'finishReason': 'STOP'}]}, headers=CORS)
+    route.fulfill(status=404, json={}, headers=CORS)
 def oembed(route):
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(route.request.url).query); found = VIDEOS.get(q['url'][0].split('v=')[1]); calls.append(('oembed', q['url'][0]))
     if found: route.fulfill(json={'title': found[0], 'author_name': found[1]}, headers={'Access-Control-Allow-Origin': '*'})
@@ -59,4 +86,5 @@ def context(browser, device=None, **more):
     ctx = browser.new_context(**{'locale': 'fi-FI', 'service_workers': 'block', **(device or {}), **more})
     ctx.route(re.compile(r'https://(www\.)?youtube\.com/iframe_api'), lambda r: r.fulfill(body=TUBE, content_type='text/javascript')); ctx.route(re.compile(r'https://www\.youtube\.com/oembed'), oembed)
     ctx.route(re.compile(r'https://lrclib\.net/'), words); ctx.route(re.compile(r'https://[a-z.]*wikisource\.org/'), wiki); ctx.route(re.compile(r'https://m\.youtube\.com/'), lambda r: r.fulfill(body='<title>YouTube</title>', content_type='text/html'))
+    ctx.route(re.compile(r'https://unison\.betterlyrics\.org/'), unison); ctx.route(re.compile(r'https://(generativelanguage|www)\.googleapis\.com/'), google); ctx.route(re.compile(r'https://(genius\.com|www\.google\.com)/'), lambda r: r.fulfill(body='<title>Sanoja</title>', content_type='text/html'))
     return ctx

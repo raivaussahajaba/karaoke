@@ -26,13 +26,22 @@ Puhelin jakaa näyttönsä televisioon. Paina sovelluksessa **TV**, niin näet o
 
 Haku avaa YouTuben. Kopioi sieltä linkki (Jaa, Kopioi linkki) ja palaa sovellukseen. Androidissa voit myös asentaa sovelluksen ja jakaa kappaleen sinne suoraan YouTuben Jaa-valikosta. Laulu ei katkea.
 
-Jos haluat hakutulokset suoraan sovellukseen, tarvitset Googlen ilmaisen YouTube-avaimen (YouTube Data API v3). Se liitetään sovelluksen asetuksiin ja tallentuu vain omaan puhelimeen. Älä laita avainta tähän repoon.
+Jos haluat hakutulokset suoraan sovellukseen, tarvitset Googlen ilmaisen YouTube-avaimen (YouTube Data API v3). Saman avaimen kanssa sovellus etsii sanoja myös videon kuvauksesta.
+
+### Sanat
+
+Sanat haetaan itsestään: Unison, LRCLIB, videon kuvaus ja Wikiaineisto. Jos niitä ei löydy, on kaksi tapaa:
+
+- **Kopioi ne muualta.** Paina *Lisää sanat*, avaa Genius tai Google, kopioi sanat, palaa sovellukseen ja paina *Liitä kopioidut sanat*.
+- **Anna Geminin kirjoittaa ne.** Googlen Gemini kuuntelee YouTube-videon ja kirjoittaa sanat aikoineen. Niissä voi olla virheitä. Tarvitset oman ilmaisen avaimen [Google AI Studiosta](https://aistudio.google.com/apikey).
+
+Avaimet liitetään sovelluksen asetuksiin, ja ne tallentuvat vain omaan puhelimeen. Avain on henkilökohtainen, joten älä laita sitä tähän repoon.
 
 ### Mihin tiedot tallentuvat
 
 Kappaleet, sanat ja jono ovat vain omassa puhelimessasi. Kirjaston voi viedä tiedostona toiseen puhelimeen sovelluksen asetuksista.
 
-Sovellus ei lataa eikä tallenna YouTuben ääntä tai kuvaa, vaan näyttää videon YouTuben omassa soittimessa. Sanat haetaan LRCLIBistä ja Wikiaineistosta.
+Sovellus ei lataa eikä tallenna YouTuben ääntä tai kuvaa, vaan näyttää videon YouTuben omassa soittimessa. Haetut sanat ovat tekijöidensä omaisuutta ja tarkoitettu omaan käyttöön.
 
 ## Tiedostot
 

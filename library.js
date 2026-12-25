@@ -56,8 +56,20 @@ const Library = {
       .sort((a, b) => age(b) - age(a));
   },
 
-  /** Koko kirjasto yhtenä tekstinä, jonka voi viedä toiseen puhelimeen. */
-  pack() { return JSON.stringify({ app: 'juhon-karaoke', version: 1, songs: [...this.songs.values()] }); },
+  /** Poistaa videon kuvauksesta otetut sanat, kun niiden säilytysaika on täynnä. Ne haetaan uudelleen, kun kappale otetaan esiin. */
+  async forgetOld() {
+    for (const song of this.songs.values()) {
+      if (!song.lyrics.fetched || Date.now() - song.lyrics.fetched <= KEEP) continue;
+      Object.assign(song, { had: song.lyrics.plain.join('\n').length, lyrics: { origin: 'none', synced: null, plain: [] } });
+      await this.save(song);
+    }
+  },
+
+  /** Koko kirjasto yhtenä tekstinä, jonka voi viedä toiseen puhelimeen. Videon kuvauksesta otetut sanat haetaan siellä uudelleen. */
+  pack() {
+    const songs = [...this.songs.values()].map((song) => (song.lyrics.fetched ? { ...song, lyrics: { origin: 'none', synced: null, plain: [] } } : song));
+    return JSON.stringify({ app: 'juhon-karaoke', version: 1, songs });
+  },
 
   /** Lisää kirjastoon toisesta puhelimesta tuodut kappaleet. Omat kappaleet säilyvät. Palauttaa lisättyjen määrän. */
   async unpack(text) {
@@ -81,11 +93,13 @@ const Library = {
     const pairs = (list) => (Array.isArray(list) ? list.filter((row) => Array.isArray(row) && Number.isFinite(row[0])) : []);
     const given = raw.lyrics || {}, synced = pairs(given.synced).slice(0, 2000).map(([at, words]) => [at, text(words, 400)]);
     const plain = (Array.isArray(given.plain) ? given.plain : []).slice(0, 2000).map((row) => text(row, 400));
+    const site = (url) => (/^https:\/\/unison\.betterlyrics\.org(\/|$)/.test(url || '') ? text(url, 300) : UNISON), { credit } = given;
     return {
       id: freshId(), videoId: raw.videoId, title: text(raw.title, 200) || 'Nimetön kappale', artist: text(raw.artist, 200),
       lyrics: {
-        origin: ['pool', 'paste', 'video'].includes(given.origin) ? given.origin : 'none', source: text(given.source, 40),
+        origin: ['pool', 'paste', 'video', 'gemini'].includes(given.origin) ? given.origin : 'none', source: text(given.source, 40),
         synced: synced.length ? synced : null, plain, duration: number(given.duration), auto: Boolean(given.auto), checked: Boolean(given.checked),
+        ...(credit && credit.text ? { credit: { text: text(credit.text, 60), url: site(credit.url), by: text(credit.by, 60), byUrl: site(credit.byUrl) } } : {}),
       },
       marks: pairs(raw.marks).filter((row) => Number.isInteger(row[0]) && Number.isFinite(row[1])).slice(0, 500), offset: number(raw.offset), from: Number.isFinite(raw.from) ? raw.from : null, to: Number.isFinite(raw.to) ? raw.to : null,
       duration: number(raw.duration), created: Date.now(), sung: number(raw.sung), last: 0,
