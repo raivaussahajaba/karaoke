@@ -1,0 +1,34 @@
+name: Testit
+# Ajaa sivun testit aina, kun koodi muuttuu: Chromium vastaa Android-puhelimen selainta ja WebKit iPhonen selainta.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sivu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        selain: [chromium, webkit]
+    env:
+      KUVAT: kuvat
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Selain
+        run: |
+          pip install --quiet playwright
+          playwright install --with-deps ${{ matrix.selain }}
+      - name: Sivun testit
+        run: python testit/sivu.py ${{ matrix.selain }}
+      - name: Oikea verkko
+        run: python testit/verkko.py ${{ matrix.selain }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "kuvat-${{ matrix.selain }}", path: kuvat, retention-days: 7 }

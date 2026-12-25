@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Juhon karaoke</title>
+<meta name="description" content="Karaoke puhelimessa: kappaleet YouTubesta, sanat ruudulle ja kuva televisioon.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0d262f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="preload" href="fonts/lava.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="idle" data-tab="songs">
+<header class="top">
+  <h1 class="wordmark" id="wordmark">Juhon karaoke</h1>
+  <button class="btn small" id="tvButton" type="button" aria-label="Kuva televisioon">TV</button>
+  <button class="btn small" id="moreButton" type="button">Asetukset</button>
+</header>
+
+<section class="screen" id="screen" aria-label="YouTube-video"></section>
+
+<section class="stage" aria-label="Lava">
+  <canvas class="sky" id="sky" aria-hidden="true"></canvas>
+  <div class="festoon" id="festoon"></div>
+  <div class="words" id="words"></div>
+  <div class="card" id="card"></div>
+  <div class="nudge" id="nudge" hidden>
+    <span>Sanat</span>
+    <button class="btn small" id="earlier" type="button">Aiemmin</button>
+    <button class="btn small" id="later" type="button">Myöhemmin</button>
+  </div>
+</section>
+
+<section class="songs" id="songs" aria-label="Kappaleet">
+  <form class="adder" id="adder">
+    <input id="wish" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Kappale tai YouTube-linkki" aria-label="Kappaleen nimi tai YouTube-linkki">
+    <button class="btn lamp" id="adderButton">Liitä linkki</button>
+  </form>
+  <div id="found" role="status"></div>
+  <div id="queueBox" hidden>
+    <h2>Jono</h2>
+    <ul class="rows" id="queue"></ul>
+  </div>
+  <h2 id="libraryTitle">Kirjasto</h2>
+  <ul class="rows" id="library"></ul>
+  <p class="hint" id="libraryEmpty"></p>
+  <div id="install"></div>
+</section>
+
+<section class="sheet" id="sheet" hidden></section>
+
+<section class="about" id="about" aria-label="Kappale lavalla"></section>
+
+<footer class="desk" id="desk">
+  <div class="transport">
+    <button class="round" id="play" type="button" aria-label="Toista"></button>
+    <span class="clock" id="now">0.00</span>
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Kohta kappaleessa">
+    <span class="clock" id="length">0.00</span>
+    <button class="btn small" id="next" type="button" hidden>Seuraava</button>
+  </div>
+  <nav class="tabs">
+    <button type="button" id="goStage">Lava</button>
+    <button type="button" id="goSongs">Kappaleet</button>
+  </nav>
+</footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<datalist id="singers"></datalist>
+
+<script src="timing.js"></script>
+<script src="base.js"></script>
+<script src="lyrics.js"></script>
+<script src="player.js"></script>
+<script src="library.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
