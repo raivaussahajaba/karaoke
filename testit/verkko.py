@@ -15,5 +15,11 @@ with sync_playwright() as pw:
     p.evaluate('player.play()'); p.wait_for_timeout(6000); print('      toisto:', p.evaluate('[player.state, S.trouble, player.trace.slice(-6)]'))
     found = p.evaluate("searchLyrics('Love Me Do', 'The Beatles', 143).then(({ found, down }) => ({ maara: found.length, varma: found.filter((f) => f.sure).length, ajastettu: found.filter((f) => f.synced).length, rivit: found[0] ? lyricsFrom(found[0], true, true).plain.length : 0, down }))"); print('      LRCLIB', found); ok('LRCLIB vastaa puhelimen selaimelle', found['varma'] > 0 and found['ajastettu'] > 0 and found['rivit'] > 5 and 'LRCLIB' not in found['down'])
     wiki = p.evaluate("askWikisource('Maamme').then((f) => f.length, (e) => String(e))"); print('      Wikiaineisto', wiki); ok('Wikiaineisto vastaa puhelimen selaimelle', isinstance(wiki, int))
+    if BASE.startswith('https'):
+        ok('sovellus toimii ilman verkkoa', until(p, 'navigator.serviceWorker && navigator.serviceWorker.controller', 20))
+        if engine == 'chromium': # ehdottaako Chrome asennusta: tyhjä luettelo tarkoittaa, että sivun voi asentaa puhelimeen
+            import tempfile
+            home = pw.chromium.launch_persistent_context(tempfile.mkdtemp(), **phone, locale='fi-FI'); q = home.pages[0]; q.goto(BASE); until(q, 'navigator.serviceWorker.controller', 20); q.wait_for_timeout(1500); cdp = home.new_cdp_session(q)
+            manifest = cdp.send('Page.getAppManifest'); found = cdp.send('Page.getInstallabilityErrors')['installabilityErrors']; print('      manifesti', manifest.get('url'), [e.get('message') for e in manifest.get('errors', [])], 'asennuksen esteet', found); ok('sivun voi asentaa puhelimeen', [e['errorId'] for e in found], []); home.close()
     print('      olematon video:', p.evaluate("askVideo('xxxxxxxxxxx').then((v) => JSON.stringify(v), (e) => e.message)")); ok('sivulla ei ole virheitä', errors, []); b.close()
 done()
