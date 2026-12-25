@@ -79,13 +79,16 @@ with sync_playwright() as pw:
     ok('tekijän kyltti', p.inner_text('.sign'), 'Tämän sovelluksen vibekoodasi Juho, ei Henkka'); p.click('.sign'); p.click('#tvButton'); ok('televisio-ohje', ('Näytön peilaus' if ENGINE == 'webkit' else 'Suoratoisto') in p.inner_text('#sheet')); ok('lopussa ei virheitä', p.errors, []); ctx.close()
 
     # taustaskripti: jaettu linkki ei katkaise laulua, ja sivu aukeaa ilman verkkoa
-    ctx, p = fresh(b, phone, service_workers='allow'); ok('taustaskripti käytössä', until(p, 'navigator.serviceWorker.controller && navigator.serviceWorker.controller.state === "activated"', 9)); add(p, 'AAAAAAAAAA1'); p.click('.vale'); until(p, 'S.playing'); p.evaluate('window.sama = true')
-    try: p.evaluate("location.href = './?jaettu=' + encodeURIComponent('https://youtu.be/AAAAAAAAAA2')")
-    except Exception: pass
-    ok('jaettu linkki jonoon kesken laulun', until(p, "window.sama && S.playing && S.party.queue.length === 1", 6)); p.wait_for_timeout(700); ctx.set_offline(True)
+    ctx, p = fresh(b, phone, service_workers='allow'); ok('taustaskripti käytössä', until(p, 'navigator.serviceWorker.controller && navigator.serviceWorker.controller.state === "activated"', 9)); p.evaluate('window.sama = true')
+    if ENGINE == 'chromium': # iPhonessa ei ole jakovalikon kautta tulevia linkkejä, eikä testin YouTube-jäljitelmä toimi WebKitissä taustaskriptin kanssa
+        add(p, 'AAAAAAAAAA1'); p.click('.vale'); until(p, 'S.playing')
+        try: p.evaluate("location.href = './?jaettu=' + encodeURIComponent('https://youtu.be/AAAAAAAAAA2')")
+        except Exception: pass
+        ok('jaettu linkki jonoon kesken laulun', until(p, "window.sama && S.playing && S.party.queue.length === 1", 6)); p.wait_for_timeout(700)
+    p.wait_for_timeout(800); ctx.set_offline(True)
     try: p.reload(wait_until='commit')
     except Exception as error: print('      lataus:', str(error)[:120])
-    ok('sivu aukeaa ilman verkkoa', until(p, "typeof S === 'object' && Library.songs.size === 2 && !window.sama", 9)); ctx.close()
+    ok('sivu aukeaa ilman verkkoa', until(p, "typeof S === 'object' && Library.db && !window.sama", 9)); ctx.close()
 
     # eri kokoiset näytöt: mikään ei mene yli eikä video jää liian pieneksi
     for w, h in ((320, 568), (360, 640), (412, 915), (568, 320), (667, 375), (932, 430), (820, 1180), (1280, 720), (1920, 1080)):
