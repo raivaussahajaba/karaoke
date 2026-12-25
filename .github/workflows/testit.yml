@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      kuvat: { description: Tulosta kuvat lokiin, type: boolean, default: false }
 permissions:
   contents: read
 jobs:
@@ -29,6 +31,9 @@ jobs:
         run: python testit/sivu.py ${{ matrix.selain }}
       - name: Oikea verkko
         run: python testit/verkko.py ${{ matrix.selain }}
+      - name: Kuvat
+        if: always()
+        run: python testit/kuvat.py ${{ matrix.selain }} ${{ inputs.kuvat && 'lokiin' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "kuvat-${{ matrix.selain }}", path: kuvat, retention-days: 7 }

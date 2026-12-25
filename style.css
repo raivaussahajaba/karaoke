@@ -54,7 +54,7 @@ input::placeholder, textarea::placeholder { color: var(--mist); opacity: .85; }
 body[data-tab=stage]:not([data-view=idle]) .top { display: none; }
 
 /* video */
-.screen { grid-area: screen; position: relative; aspect-ratio: 16 / 9; min-height: 200px; background: #071a21; }
+.screen { grid-area: screen; position: relative; width: 100%; height: max(200px, 56.25vw); background: #071a21; } /* YouTuben soitin tarvitsee vähintään 200 × 200 */
 .screen iframe, .screen > div { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; }
 body[data-view=idle] .screen, body[data-view=idle] .desk .transport { display: none; }
 body[data-tab=stage]:not([data-view=idle]) .screen { margin-top: env(safe-area-inset-top); }
@@ -176,7 +176,7 @@ input.singer:focus { background: var(--night); border-color: var(--rim); }
 @media (orientation: landscape) {
   body:not([data-view=idle]) { grid-template: 'main screen' auto 'main about' minmax(0, 1fr) 'main desk' auto / minmax(0, 1fr) max(356px, 42vw); }
   body:not([data-view=idle]) .top { display: none; }
-  body:not([data-view=idle]) .screen { margin: 0; }
+  body:not([data-view=idle]) .screen { margin: 0; height: max(200px, 23.625vw); }
   body:not([data-view=idle]) .songs, body:not([data-view=idle]) .sheet, body:not([data-view=idle]) .stage { --left: max(18px, 2.4vw, env(safe-area-inset-left)); --right: 18px; }
   body:not([data-view=idle]) .about, body:not([data-view=idle]) .desk { --left: 14px; }
   .festoon { height: clamp(36px, 12vh, 92px); }
@@ -200,7 +200,7 @@ input.singer:focus { background: var(--night); border-color: var(--rim); }
 
   /* Sanat ovat videossa: video täyttää ruudun. */
   body[data-mode=video][data-tab=stage]:not([data-view=idle]) { grid-template: 'screen about' minmax(0, 1fr) 'screen desk' auto / min(100vw - 150px, 177.78vh) minmax(150px, 1fr); }
-  body[data-mode=video][data-tab=stage]:not([data-view=idle]) .screen { height: 100%; aspect-ratio: auto; }
+  body[data-mode=video][data-tab=stage]:not([data-view=idle]) .screen { height: 100%; }
   body[data-mode=video][data-tab=stage]:not([data-view=idle]) .stage { display: none; }
   body[data-mode=video][data-tab=stage] .transport { flex-wrap: wrap; justify-content: center; }
   body[data-mode=video][data-tab=stage] .transport input, body[data-mode=video][data-tab=stage] .clock { display: none; }
