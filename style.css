@@ -45,6 +45,7 @@ a { color: var(--moon); text-decoration-color: var(--dusk); text-underline-offse
 .btn.danger { background: #7e3430; border-color: #a7504a; color: #fff; }
 .btn:disabled { opacity: .5; }
 input:not([type=range]), textarea, select { min-height: 46px; padding: 0 14px; border: 1px solid var(--rim); border-radius: 10px; background: var(--night); }
+select { -webkit-appearance: none; appearance: none; padding-right: 38px; background: var(--night) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23a9c6c5' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E") right 14px center / 12px 8px no-repeat; }
 input::placeholder, textarea::placeholder { color: var(--mist); opacity: .85; }
 .hint { color: var(--mist); font-size: 16px; }
 
@@ -128,6 +129,7 @@ body[data-view=live]:not([data-mode=video]):not([data-mode=none]) .card { displa
 input.singer { width: 100%; min-height: 34px; padding: 0 8px; margin-left: -8px; border-color: transparent; background: none; font-weight: 700; color: var(--c, var(--moon)); }
 input.singer:focus { background: var(--night); border-color: var(--rim); }
 .ask { margin: 4px 0 8px; padding: 14px; border-radius: 12px; background: var(--plank); }
+#install .ask { margin-top: 18px; }
 .ask p + p, .ask .actions { margin-top: 10px; }
 .ask .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
