@@ -2,7 +2,7 @@
 /* Puhelimen karaoke. Kappaleet soivat YouTuben omassa soittimessa, sanat haetaan avoimista lähteistä ja kaikki tallentuu
    puhelimeen. Kuva menee televisioon puhelimen omalla näytönjaolla, ja vaakanäkymä on tehty sitä varten. */
 
-const VERSION = '1.1';
+const VERSION = '1.2';
 const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -507,7 +507,7 @@ function openSong(song) {
   openSheet('Sanat ja tiedot',
     el('form', { onsubmit: look }, title, artist, el('button', { class: 'btn lamp' }, 'Hae sanat')), results,
     el('h3', {}, 'Sanat muualta'),
-    el('p', { class: 'hint' }, 'Avaa sivu, kopioi sanat ja palaa tänne.'),
+    el('p', { class: 'hint' }, 'Avaa sivu, kopioi sanat ja palaa tänne. Jos kopioit YouTuben transkription, myös ajat tulevat mukana.'),
     pages,
     el('div', { class: 'actions' }, el('button', { class: 'btn lamp', onclick: pasteWords }, 'Liitä kopioidut sanat')),
     area,

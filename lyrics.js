@@ -150,28 +150,87 @@ function parseLrc(text) {
   return lines.sort((a, b) => a[0] - b[0]);
 }
 
-const SPOKEN = /(?:\d+\s*(?:tuntia?|minuuttia?|minuutti|sekuntia?|sekunti|hours?|minutes?|seconds?)[\s,ja]*)+/i;
+const CLOCK = '(?:(\\d{1,2})[:.])?(\\d{1,2})[:.]([0-5]\\d)'; // 1:05 tai suomalaisittain 1.05
+/** Aika sanoina: 1 minuutti 5 sekuntia. Suomeksi, englanniksi ja ruotsiksi. */
+const SPOKEN = (() => {
+  const [hour, minute, second] = [['tunti|hour|timme', 'tuntia|hours|timmar'], ['minuutti|minute|minut', 'minuuttia|minutes|minuter'], ['sekunti|second|sekund', 'sekuntia|seconds|sekunder']]
+    .map(([one, many]) => `(?:1[ \\u00a0]?(?:${one})|\\d+[ \\u00a0]?(?:${many}))`);
+  const joint = ',?[ \\u00a0](?:(?:ja|and|och)[ \\u00a0])?';
+  return `(?:${hour}(?:${joint}${minute})?(?:${joint}${second})?|${minute}(?:${joint}${second})?|${second})`;
+})();
+const TOLD = new RegExp(`${CLOCK}\\s*(${SPOKEN})`, 'gi'), STAMP = new RegExp(`^(\\ue000)?${CLOCK}(?!\\d|[:.,]\\d)\\s*(.*)$`), SPOKEN_ROW = new RegExp(`^${SPOKEN}$`, 'i');
+const WHOLE_PAGE = /^\s*(?:skip navigation|ohita navigointi)[ \t\r]*(?:\n|$)/i; // YouTuben sivun ensimmäinen teksti
 
-/** Lukee YouTuben transkription, jossa rivien edellä on aika muodossa 1:23. Muista teksteistä tulee tyhjä lista. */
+/** Lukee YouTuben transkription, joka on kopioitu videon sivulta. Kelpaa myös koko sivu. Muista teksteistä tulee tyhjä lista.
+ *  Sivulla jokaisen ajan perässä on sama aika ruudunlukijalle, ja kopioituna kaikki ovat kiinni toisissaan: "1:051 minute, 5 secondsRivi".
+ *  Suomenkielinen YouTube kirjoittaa ajan pisteellä ja lukee sen itse väärin: "1.051 sekuntiRivi". */
 function parseTranscript(text) {
+  let told = 0;
+  const marked = String(text || '').replace(/\r\n?|\u2028/g, '\n').replace(TOLD, (whole, hours, minutes, seconds, label) => {
+    const said = label.match(/\d+/g).map(Number), real = [hours, minutes, seconds].filter(Boolean).map(Number);
+    if (String(said.filter(Boolean)) !== String(real.filter(Boolean)) && String(said) !== String(real[0])) return whole;
+    told++;
+    return `\n\ue000${whole.slice(0, -label.length).trim()}\n`;
+  });
+  const rows = marked.split('\n').map((row) => row.replace(/[ \t\u00a0\u200b]+/g, ' ').trim());
+  // Kun aika on varma, muut sivun ajat ovat jotain muuta, kuten toisten videoiden kestoja.
+  const sure = told >= 3 || (told > 0 && told === rows.filter((row) => STAMP.test(row)).length), runs = [[]];
+  if (!sure && WHOLE_PAGE.test(marked)) return []; // videon sivu, jolla transkriptio ei ole auki
+  for (const row of rows) {
+    const match = STAMP.exec(row);
+    let run = runs[runs.length - 1];
+    if (match && (!sure || match[1])) {
+      const at = Number(match[2] || 0) * 3600 + Number(match[3]) * 60 + Number(match[4]);
+      if (run.length && at < run[run.length - 1][0]) {
+        if (!sure) continue;
+        runs.push(run = []);
+      }
+      run.push([at, match[5] ? [match[5]] : []]);
+    } else if (row && run.length && (sure || !SPOKEN_ROW.test(row))) run[run.length - 1][1].push(row);
+  }
+  const parts = runs.reduce((best, run) => (run.length > best.length ? run : best));
+  if (parts.length < (sure ? 1 : 3)) return [];
+  if (sure) {
+    const before = parts.slice(0, -1);
+    for (const [, rows] of before) if (rows.length > 1 && /^\p{L}+ \d+: \S/u.test(rows[rows.length - 1])) rows.pop(); // väliotsikko: Luku 2: Kertosäe
+    const counts = before.length ? before.map(([, rows]) => rows.length).sort((a, b) => a - b) : [1];
+    parts[parts.length - 1][1].splice(Math.max(1, counts[Math.floor((counts.length - 1) / 2)])); // viimeisen rivin perässä jatkuu muu sivu
+  }
   const lines = [];
-  let stamps = 0;
-  for (const raw of String(text || '').split(/\r\n|\r|\n/)) {
-    const row = raw.replace(/[ \t\u00a0\u200b]+/g, ' ').trim(), spoken = SPOKEN.exec(row);
-    if (!row || (spoken && spoken[0].length === row.length)) continue;
-    const match = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\s+(.*))?$/.exec(row);
-    if (match) {
-      const at = Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-      if (lines.length && at < lines[lines.length - 1][0]) continue;
-      stamps++;
-      lines.push([at, (match[4] || '').replace(SPOKEN, '').trim()]);
-    } else if (lines.length) lines[lines.length - 1][1] = `${lines[lines.length - 1][1]} ${row}`.trim();
+  let pace = 0.1; // sekuntia merkkiä kohti
+  parts.forEach(([at, raw], index) => {
+    const rows = raw.map(spokenWords).filter(Boolean);
+    if (!rows.length) {
+      if (lines.length && lines[lines.length - 1][1]) lines.push([at, '']);
+      return;
+    }
+    // viimeinen rivi jatkaa edellisen tahtia, ja ennen taukoa sanat eivät veny koko väliin
+    if (index + 1 < parts.length) pace = Math.min((parts[index + 1][0] - at) / rows.reduce((sum, row) => sum + row.length + 1, 0), 1 / 6);
+    let place = 0;
+    for (const row of rows) {
+      for (const piece of cutRow(row)) {
+        lines.push([Math.floor((at + place * pace) * 100 + 0.5) / 100, piece]);
+        place += piece.length + 1;
+      }
+    }
+  });
+  return lines;
+}
+
+/** Rivi ilman tekstityksen omia merkintöjä. Piilotetun kirosanan paikalle jää ***. */
+const spokenWords = (row) => row.replace(/\[\s*_+\s*\]/g, ' *** ').replace(/\[[^\]]{0,40}\]|\([^)]{0,40}(?:musi|music|applau|taputu)[^)]{0,20}\)|[♪♫]+|>>/gi, ' ').replace(/\s+/g, ' ').trim();
+
+/** Jakaa pitkän rivin suunnilleen yhtä pitkiksi laulettaviksi riveiksi. */
+function cutRow(words, width = 46) {
+  const count = Math.ceil(words.length / width), parts = [];
+  let last = -1, place = 0;
+  for (const word of words.split(' ')) {
+    const spot = Math.min(count - 1, Math.floor((place + word.length / 2) * count / words.length));
+    if (spot !== last) { parts.push([]); last = spot; }
+    parts[parts.length - 1].push(word);
+    place += word.length + 1;
   }
-  if (stamps < 3) return [];
-  for (const line of lines) {
-    line[1] = line[1].replace(/\[[^\]]{0,40}\]|\([^)]{0,40}(?:musi|music|applau|taputu)[^)]{0,20}\)|[♪♫]+|>>/gi, ' ').replace(/\s+/g, ' ').trim();
-  }
-  return lines.filter((line, i) => line[1] || (i && lines[i - 1][1]));
+  return parts.map((part) => part.join(' '));
 }
 
 /** TTML-aika sekunteina: 12.3, 12.3s, 1:02.3 tai 0:01:02.3. */
@@ -535,7 +594,7 @@ function lyricsFromText(text) {
   let timed = parseLrc(text);
   if (!timed.length) timed = parseTranscript(text);
   if (timed.filter(([, words]) => words).length >= 3) return { origin: 'paste', synced: timed, plain: timed.map(([, words]) => words) };
-  const plain = cleanPlain(text);
+  const plain = WHOLE_PAGE.test(text) ? [] : cleanPlain(text);
   return plain.length ? { origin: 'paste', synced: null, plain } : null;
 }
 

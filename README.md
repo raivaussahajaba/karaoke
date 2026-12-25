@@ -32,7 +32,7 @@ Jos haluat hakutulokset suoraan sovellukseen, tarvitset Googlen ilmaisen YouTube
 
 Sanat haetaan itsestään: Unison, LRCLIB, videon kuvaus ja Wikiaineisto. Jos niitä ei löydy, on kaksi tapaa:
 
-- **Kopioi ne muualta.** Paina *Lisää sanat*, avaa Genius tai Google, kopioi sanat, palaa sovellukseen ja paina *Liitä kopioidut sanat*.
+- **Kopioi ne muualta.** Paina *Lisää sanat*, avaa Genius tai Google, kopioi sanat, palaa sovellukseen ja paina *Liitä kopioidut sanat*. Jos kopioit YouTuben transkription, myös ajat tulevat mukana.
 - **Anna Geminin kirjoittaa ne.** Googlen Gemini kuuntelee YouTube-videon ja kirjoittaa sanat aikoineen. Niissä voi olla virheitä. Tarvitset oman ilmaisen avaimen [Google AI Studiosta](https://aistudio.google.com/apikey).
 
 Avaimet liitetään sovelluksen asetuksiin, ja ne tallentuvat vain omaan puhelimeen. Avain on henkilökohtainen, joten älä laita sitä tähän repoon.
